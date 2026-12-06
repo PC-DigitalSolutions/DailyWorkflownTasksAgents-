@@ -1,0 +1,76 @@
+name: daily-agents
+
+on:
+  schedule:
+    - cron: "*/30 * * * *" # every 30 minutes (UTC); each agent has its own minimum gap
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: "all, email, calendar or social"
+        default: "all"
+      force:
+        description: "ignore the schedule"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-agents
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Agent state (last run times, approval queue, drafts) lives in the
+      # Actions cache between runs. The newest cache is restored each time.
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: agent-state-${{ github.run_id }}
+          restore-keys: agent-state-
+
+      - name: Run agents
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
+          TIME_ZONE: ${{ vars.TIME_ZONE || 'America/New_York' }}
+          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL || 'claude-haiku-5-5' }}
+          WRITER_MODEL: ${{ vars.WRITER_MODEL || 'claude-haiku-5-5' }}
+          INPUT_AGENT: ${{ inputs.agent || 'all' }}
+          INPUT_FORCE: ${{ inputs.force || false }}
+        run: |
+          go build -o agents ./cmd/agents
+          FORCE=""
+          if [ "$INPUT_FORCE" = "true" ]; then FORCE="-force"; fi
+          ./agents run -agent "$INPUT_AGENT" $FORCE
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: agent-state-${{ github.run_id }}
+
+  test:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test ./...

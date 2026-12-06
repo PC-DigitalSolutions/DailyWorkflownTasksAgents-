@@ -1,0 +1,192 @@
+// Command agents runs the three daily workflow agents.
+//
+//	go run ./cmd/agents run                 # run whatever is due (what GitHub Actions does)
+//	go run ./cmd/agents run -agent email    # one agent
+//	go run ./cmd/agents run -force          # ignore the schedule
+//	go run ./cmd/agents auth                # one-time Google sign-in, prints refresh token
+//	go run ./cmd/agents approvals           # list actions waiting for you
+//	go run ./cmd/agents approve <id>        # approve one
+//	go run ./cmd/agents reject <id>         # reject one
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"dailyagents/internal/agents"
+	"dailyagents/internal/agents/calendar"
+	"dailyagents/internal/agents/email"
+	"dailyagents/internal/agents/social"
+	"dailyagents/internal/config"
+	"dailyagents/internal/guard"
+	"dailyagents/internal/gws"
+	"dailyagents/internal/llm"
+	"dailyagents/internal/state"
+)
+
+type agentDef struct {
+	name  string
+	every time.Duration // minimum gap between runs, to keep API cost down
+	run   func(context.Context, agents.Deps) error
+}
+
+var all = []agentDef{
+	{"email", 25 * time.Minute, email.Run},
+	{"calendar", 3 * time.Hour, calendar.Run},
+	{"social", 20 * time.Hour, social.Run},
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	cfg := config.Load()
+	var err error
+	switch os.Args[1] {
+	case "run":
+		err = cmdRun(ctx, cfg, os.Args[2:])
+	case "auth":
+		err = cmdAuth(ctx, cfg)
+	case "approvals":
+		err = cmdApprovals(cfg)
+	case "approve", "reject":
+		if len(os.Args) < 3 {
+			err = errors.New("usage: agents " + os.Args[1] + " <id>")
+			break
+		}
+		err = cmdDecide(cfg, os.Args[2], os.Args[1] == "approve")
+	default:
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Println("usage: agents run [-agent all|email|calendar|social] [-force] | auth | approvals | approve <id> | reject <id>")
+}
+
+func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	only := fs.String("agent", "all", "which agent to run")
+	force := fs.Bool("force", false, "ignore the schedule")
+	fs.Parse(args)
+
+	if err := cfg.RequireGoogle(); err != nil {
+		return err
+	}
+	loc, err := time.LoadLocation(cfg.TimeZone)
+	if err != nil {
+		return fmt.Errorf("TIME_ZONE: %w", err)
+	}
+	st, err := state.Open(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	q, err := guard.Open(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	hc := gws.HTTPClient(ctx, gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret), cfg.GoogleRefreshToken)
+	tw, err := gws.NewTaskWriter(ctx, hc, cfg.TaskListName, cfg.DryRun)
+	if err != nil {
+		return err
+	}
+	d := agents.Deps{Cfg: cfg, LLM: llm.New(cfg.AnthropicKey, cfg.MaxTokensPerRun), Guard: q, State: st, Google: hc, Tasks: tw, Loc: loc}
+
+	if cfg.DryRun {
+		fmt.Println("DRY_RUN is on: no labels or tasks will be written. Set DRY_RUN=false when ready.")
+	}
+	var failed []string
+	for _, a := range all {
+		if *only != "all" && *only != a.name {
+			continue
+		}
+		if !*force && !st.Due(a.name, a.every) {
+			continue
+		}
+		fmt.Printf("--- %s ---\n", a.name)
+		if err := a.run(ctx, d); err != nil {
+			fmt.Fprintf(os.Stderr, "%s failed: %v\n", a.name, err)
+			failed = append(failed, a.name)
+			if errors.Is(err, llm.ErrBudget) {
+				break
+			}
+			continue // one failing agent does not stop the others
+		}
+		st.MarkRun(a.name)
+	}
+	for _, e := range q.ExecuteApproved() {
+		fmt.Fprintln(os.Stderr, "approved action failed:", e)
+	}
+	if n := len(q.List(guard.Pending)); n > 0 {
+		fmt.Printf("%d action(s) waiting for your approval: go run ./cmd/agents approvals\n", n)
+	}
+	fmt.Printf("claude tokens used this run: %d / %d\n", d.LLM.Used(), cfg.MaxTokensPerRun)
+
+	if err := st.Save(); err != nil {
+		return err
+	}
+	if err := q.Save(); err != nil {
+		return err
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("agents failed: %v", failed)
+	}
+	return nil
+}
+
+func cmdAuth(ctx context.Context, cfg config.Config) error {
+	if cfg.GoogleClientID == "" || cfg.GoogleClientSecret == "" {
+		return errors.New("set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env first (see docs/SETUP.md)")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	rt, err := gws.Login(ctx, gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret))
+	if err != nil {
+		return err
+	}
+	fmt.Println("\nSuccess. Add this line to your .env and to GitHub secrets as GOOGLE_REFRESH_TOKEN:")
+	fmt.Println("GOOGLE_REFRESH_TOKEN=" + rt)
+	return nil
+}
+
+func cmdApprovals(cfg config.Config) error {
+	q, err := guard.Open(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	items := q.List(guard.Pending, guard.Approved)
+	if len(items) == 0 {
+		fmt.Println("nothing waiting for approval")
+		return nil
+	}
+	for _, a := range items {
+		fmt.Printf("%s  %-9s %-13s %-7s %s\n", a.ID, a.Status, a.Kind, a.Agent, a.Summary)
+	}
+	return nil
+}
+
+func cmdDecide(cfg config.Config, id string, approve bool) error {
+	q, err := guard.Open(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	a, err := q.Decide(id, approve)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s is now %s: %s\n", a.ID, a.Status, a.Summary)
+	return q.Save()
+}

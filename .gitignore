@@ -1,0 +1,13 @@
+# secrets: never commit
+.env
+*.env
+!.env.example
+credentials*.json
+client_secret*.json
+token*.json
+
+# local agent state and build output
+/state/
+/agents
+/bin/
+*.exe

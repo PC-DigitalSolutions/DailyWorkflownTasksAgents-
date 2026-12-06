@@ -1,0 +1,8 @@
+Phase 0: Go scaffolding for email, calendar and social agents
+
+Email triage with urgency labels and Google Tasks, calendar agenda and
+follow-up tasks, daily social drafts, human-approval guard for
+irreversible actions, Claude client with per-run token budget, and a
+GitHub Actions schedule every 30 minutes. DRY_RUN is on by default.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
