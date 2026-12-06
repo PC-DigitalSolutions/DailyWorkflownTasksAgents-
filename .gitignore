@@ -11,3 +11,4 @@ token*.json
 /agents
 /bin/
 *.exe
+/.git-*/
