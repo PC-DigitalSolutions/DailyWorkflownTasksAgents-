@@ -42,14 +42,16 @@ jobs:
 
       - name: Run agents
         env:
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           TIME_ZONE: ${{ vars.TIME_ZONE || 'America/New_York' }}
-          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL || 'claude-haiku-5-5' }}
-          WRITER_MODEL: ${{ vars.WRITER_MODEL || 'claude-haiku-5-5' }}
+          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}
+          WRITER_MODEL: ${{ vars.WRITER_MODEL }}
           INPUT_AGENT: ${{ inputs.agent || 'all' }}
           INPUT_FORCE: ${{ inputs.force || false }}
         run: |

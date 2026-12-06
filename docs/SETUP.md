@@ -1,5 +1,7 @@
 # Phase 0 setup (about 30 minutes, $0)
 
+Shortcut: `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1` walks you through steps 2 to 5.
+
 Everything below runs in PowerShell from the project folder (`C:\CyberLab\Daily Agents`).
 
 ## 1. Tools
@@ -11,13 +13,19 @@ winget install --id GitHub.cli -e
 
 Close and reopen PowerShell, then check `go version`.
 
-## 2. Claude API key (the only paid part, about $3-8 a month)
+## 2. Gemini API key (free, no card)
 
-1. Go to https://console.anthropic.com, add a small credit amount ($5 is plenty to start).
-2. In **Settings > Limits**, set a monthly spend limit (for example $10). This is your hard budget cap.
-3. Create an API key and keep it for step 4.
+1. Go to https://aistudio.google.com/apikey and sign in with your Google account.
+2. Click **Create API key** and copy it.
+3. Do **not** turn on billing. Without billing you stay on the free tier and can never be charged;
+   if you hit a free limit the agent just waits and tries again next run.
 
-The code also caps each run at `MAX_TOKENS_PER_RUN` (40,000 tokens by default), and only calls Claude when there is new mail.
+Free-tier notes: Google may use free-tier prompts to improve its products, so the email agent only
+sends sender, subject and the short preview line, never full email bodies. Limits are per project
+and reset at midnight Pacific; this app makes about 70 calls a day. You can see your usage at
+https://aistudio.google.com/rate-limit
+
+To switch to Claude later, set `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` in `.env`.
 
 ## 3. Google OAuth client (free)
 
@@ -39,7 +47,7 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-Paste `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Then sign in once:
+Paste `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Then sign in once:
 
 ```powershell
 go run ./cmd/agents auth
@@ -63,7 +71,7 @@ Gmail and a new **AI Agents** list in Google Tasks.
 
 ```powershell
 gh auth login
-gh secret set ANTHROPIC_API_KEY
+gh secret set GEMINI_API_KEY
 gh secret set GOOGLE_CLIENT_ID
 gh secret set GOOGLE_CLIENT_SECRET
 gh secret set GOOGLE_REFRESH_TOKEN

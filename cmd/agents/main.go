@@ -103,7 +103,7 @@ func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	d := agents.Deps{Cfg: cfg, LLM: llm.New(cfg.AnthropicKey, cfg.MaxTokensPerRun), Guard: q, State: st, Google: hc, Tasks: tw, Loc: loc}
+	d := agents.Deps{Cfg: cfg, LLM: llm.New(llm.Provider(cfg.Provider), cfg.LLMKey(), cfg.MaxTokensPerRun), Guard: q, State: st, Google: hc, Tasks: tw, Loc: loc}
 
 	if cfg.DryRun {
 		fmt.Println("DRY_RUN is on: no labels or tasks will be written. Set DRY_RUN=false when ready.")
@@ -133,7 +133,7 @@ func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
 	if n := len(q.List(guard.Pending)); n > 0 {
 		fmt.Printf("%d action(s) waiting for your approval: go run ./cmd/agents approvals\n", n)
 	}
-	fmt.Printf("claude tokens used this run: %d / %d\n", d.LLM.Used(), cfg.MaxTokensPerRun)
+	fmt.Printf("%s tokens used this run: %d / %d\n", cfg.Provider, d.LLM.Used(), cfg.MaxTokensPerRun)
 
 	if err := st.Save(); err != nil {
 		return err

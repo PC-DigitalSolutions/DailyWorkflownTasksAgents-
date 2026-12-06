@@ -1,7 +1,7 @@
 # Daily Workflow Agents
 
 Three AI agents for busy people (recent graduates, solo founders) that run for free on GitHub
-Actions every 30 minutes, using Claude for the thinking and Google APIs for the doing.
+Actions every 30 minutes, using Gemini's free tier (or Claude) for the thinking and Google APIs for the doing.
 
 | Agent | What it does | Writes without asking | Always needs your approval |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Actions every 30 minutes, using Claude for the thinking and Google APIs for the 
 Safety: `DRY_RUN=true` is the default; agent prompts treat email and calendar text as untrusted;
 irreversible actions go through `internal/guard` and only run after `agents approve <id>`.
 
-Cost: GitHub Actions free tier + Claude Haiku, about $3-8 a month with a spend cap.
+Cost: $0. GitHub Actions free tier + Gemini API free tier (Claude optional).
 
 ## Quick start
 
@@ -30,7 +30,7 @@ go run ./cmd/agents run -force
 cmd/agents/          CLI: run, auth, approvals, approve, reject
 internal/agents/     email, calendar, social agents
 internal/guard/      human-approval queue for irreversible actions
-internal/llm/        Claude API client with per-run token budget
+internal/llm/        Gemini / Claude client with per-run token budget
 internal/gws/        Google OAuth + Tasks helper
 internal/config/     .env / environment settings
 internal/state/      last-run times and de-duplication

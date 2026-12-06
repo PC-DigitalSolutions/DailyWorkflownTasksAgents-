@@ -11,9 +11,11 @@ import (
 )
 
 type Config struct {
+	Provider     string // gemini (free tier, default) or anthropic
+	GeminiKey    string
 	AnthropicKey string
 	TriageModel  string // cheap, fast model for classification
-	WriterModel  string // better model for social copy
+	WriterModel  string // model for social copy
 
 	GoogleClientID     string
 	GoogleClientSecret string
@@ -30,10 +32,25 @@ type Config struct {
 // Load reads .env (if present) and then the environment. Real env vars win.
 func Load() Config {
 	loadDotEnv(".env")
+	provider := strings.ToLower(get("LLM_PROVIDER", "gemini"))
+	defModel := "gemini-3.5-flash-lite" // free tier
+	if provider == "anthropic" {
+		defModel = "claude-haiku-5-5"
+	}
+	// Ignore a model name left over from the other provider (e.g. an old .env).
+	model := func(k string) string {
+		m := get(k, defModel)
+		if (provider == "gemini") != strings.HasPrefix(m, "gemini") {
+			return defModel
+		}
+		return m
+	}
 	return Config{
+		Provider:           provider,
+		GeminiKey:          os.Getenv("GEMINI_API_KEY"),
 		AnthropicKey:       os.Getenv("ANTHROPIC_API_KEY"),
-		TriageModel:        get("TRIAGE_MODEL", "claude-haiku-5-5"),
-		WriterModel:        get("WRITER_MODEL", "claude-haiku-5-5"),
+		TriageModel:        model("TRIAGE_MODEL"),
+		WriterModel:        model("WRITER_MODEL"),
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		GoogleRefreshToken: os.Getenv("GOOGLE_REFRESH_TOKEN"),
@@ -44,6 +61,14 @@ func Load() Config {
 		StateDir:           get("STATE_DIR", "state"),
 		TaskListName:       get("TASK_LIST_NAME", "AI Agents"),
 	}
+}
+
+// LLMKey returns the API key for the chosen provider.
+func (c Config) LLMKey() string {
+	if c.Provider == "anthropic" {
+		return c.AnthropicKey
+	}
+	return c.GeminiKey
 }
 
 // RequireGoogle returns an error naming any missing Google setting.

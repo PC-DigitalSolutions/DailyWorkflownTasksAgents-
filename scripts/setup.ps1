@@ -29,19 +29,19 @@ function Read-Secret($prompt) {
 }
 function Step($n, $title) { Write-Host "`n===== STEP ${n}: $title =====" -ForegroundColor Cyan }
 
-# ---------- 1. Claude API key ----------
-Step 1 "Claude API key"
-if (Get-EnvValue "ANTHROPIC_API_KEY") {
+# ---------- 1. Gemini API key (free) ----------
+Step 1 "Gemini API key (free, no card needed)"
+if (Get-EnvValue "GEMINI_API_KEY") {
     Write-Host "Already set. Skipping." -ForegroundColor Green
 } else {
-    Write-Host "A browser tab will open on the Claude Console."
-    Write-Host " 1. Sign in, then Billing: add `$5 of credit."
-    Write-Host " 2. Settings > Limits: set a monthly spend limit (for example `$10)."
-    Write-Host " 3. API Keys > Create Key, name it daily-agents, and copy it."
-    Start-Process "https://console.anthropic.com/settings/keys"
+    Write-Host "A browser tab will open on Google AI Studio."
+    Write-Host " 1. Sign in with your Google account and accept the terms."
+    Write-Host " 2. Click 'Create API key' and copy it."
+    Write-Host " Do NOT turn on billing: without it you stay on the free tier and can never be charged."
+    Start-Process "https://aistudio.google.com/apikey"
     $k = Read-Secret "Paste the API key here (it stays hidden)"
-    if ($k -notlike "sk-ant-*") { Write-Host "That does not look like a Claude key (sk-ant-...). Saved anyway; re-run to fix." -ForegroundColor Yellow }
-    Set-EnvValue "ANTHROPIC_API_KEY" $k
+    Set-EnvValue "GEMINI_API_KEY" $k
+    Set-EnvValue "LLM_PROVIDER" "gemini"
     Write-Host "Saved to .env" -ForegroundColor Green
 }
 
