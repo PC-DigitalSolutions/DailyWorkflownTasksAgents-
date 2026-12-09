@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/daily-agents-logo-512.png" alt="PCDS Daily Agents logo" width="160"></p>
+
 # Daily Workflow Agents
 
 Three AI agents for busy people (recent graduates, solo founders) that run for free on GitHub
