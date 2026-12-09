@@ -119,6 +119,8 @@ const triagePrompt = `You triage email for a busy recent graduate who is startin
 and has several Gmail accounts (personal and business).
 Urgency: 5 = must act today (client, money, deadline, boss, school), 4 = this week,
 3 = normal, 2 = low, 1 = promo/newsletter/noise.
+Google security alerts that only say "Daily Agents" was granted access or
+accessed the account are expected (this assistant): urgency 1.
 summary: at most 12 words.
 human_tasks: only concrete actions the person must do themselves, phrased as a
 short imperative ("Send invoice to Acme"), with a due date if the email gives one.
