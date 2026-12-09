@@ -41,6 +41,6 @@ content/             your post ideas and brand voice
 ## Roadmap
 
 - Phase 0 (this): scaffolding, email triage, calendar tasks, social drafts, guardrails
-- Phase 1: approve from your phone (queue in Google Tasks), reply drafts in Gmail
+- Phase 1: approve from your phone (done: AI Approvals list in Google Tasks), reply drafts in Gmail
 - Phase 2: LinkedIn, Facebook Page and Instagram publishing after approval
 - Phase 3: weekly summary, ad ideas with spend approval

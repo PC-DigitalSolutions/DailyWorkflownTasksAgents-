@@ -27,6 +27,7 @@ type Config struct {
 	TimeZone        string
 	StateDir        string
 	TaskListName    string
+	ApprovalList    string // Google Tasks list you tick on your phone to approve
 }
 
 // Load reads .env (if present) and then the environment. Real env vars win.
@@ -60,6 +61,7 @@ func Load() Config {
 		TimeZone:           get("TIME_ZONE", "America/New_York"),
 		StateDir:           get("STATE_DIR", "state"),
 		TaskListName:       get("TASK_LIST_NAME", "AI Agents"),
+		ApprovalList:       get("APPROVAL_LIST_NAME", "AI Approvals"),
 	}
 }
 

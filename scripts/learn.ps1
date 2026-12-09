@@ -113,6 +113,13 @@ Lesson 12 "main: wiring it together" "cmd\agents\main.go" '^func main\(' @(
     "os.Args holds the command-line words; switch picks the subcommand (run, auth, approve...).",
     "signal.NotifyContext makes Ctrl+C cancel everything cleanly.")
 
+Lesson 13 "Approve from your phone" "internal\approvals\approvals.go" '^func Sync\(' @(
+    "Each action waiting for you becomes a Google Task due today, in the 'AI Approvals' list.",
+    "Tick it on your phone = approve. Delete it = reject. The next run reads your choice.",
+    "switch { case done: ... case gone: ... } is Go's tidy if/else-if chain.",
+    "Named return values: Status returns (done, gone bool, err error), so each result has a name.",
+    "errors.As(err, &gerr) checks if an error is a specific type (here: Google said 404 Not Found).")
+
 Clear-Host
 Write-Host "Done! Try it yourself:" -ForegroundColor Green
 Write-Host "  go vet ./...        # find common mistakes"

@@ -46,6 +46,16 @@ type Action struct {
 	Created  time.Time       `json:"created"`
 	Decided  *time.Time      `json:"decided,omitempty"`
 	LastNote string          `json:"last_note,omitempty"`
+	TaskID   string          `json:"task_id,omitempty"` // Google Tasks item you tick to approve
+}
+
+// SetTaskID links an action to the phone task that approves it.
+func (q *Queue) SetTaskID(id, taskID string) {
+	for i := range q.items {
+		if q.items[i].ID == id {
+			q.items[i].TaskID = taskID
+		}
+	}
 }
 
 // Executor performs an approved action. Register one per Kind as each

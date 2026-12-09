@@ -22,6 +22,7 @@ import (
 	"dailyagents/internal/agents/calendar"
 	"dailyagents/internal/agents/email"
 	"dailyagents/internal/agents/social"
+	"dailyagents/internal/approvals"
 	"dailyagents/internal/config"
 	"dailyagents/internal/guard"
 	"dailyagents/internal/gws"
@@ -127,11 +128,22 @@ func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
 		}
 		st.MarkRun(a.name)
 	}
+	// Phone approvals: post new requests to Google Tasks, read your ticks.
+	aw, err := gws.NewTaskWriter(ctx, hc, cfg.ApprovalList, cfg.DryRun)
+	if err != nil {
+		return err
+	}
+	res, err := approvals.Sync(q, aw, cfg.DryRun)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "approvals:", err)
+	} else if res.Posted+res.Approved+res.Rejected > 0 {
+		fmt.Printf("approvals: %d sent to your phone, %d approved, %d rejected\n", res.Posted, res.Approved, res.Rejected)
+	}
 	for _, e := range q.ExecuteApproved() {
 		fmt.Fprintln(os.Stderr, "approved action failed:", e)
 	}
 	if n := len(q.List(guard.Pending)); n > 0 {
-		fmt.Printf("%d action(s) waiting for your approval: go run ./cmd/agents approvals\n", n)
+		fmt.Printf("%d action(s) waiting for your approval: tick them in the %q list in Google Tasks\n", n, cfg.ApprovalList)
 	}
 	fmt.Printf("%s tokens used this run: %d / %d\n", cfg.Provider, d.LLM.Used(), cfg.MaxTokensPerRun)
 

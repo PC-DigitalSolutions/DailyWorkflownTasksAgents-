@@ -86,15 +86,16 @@ Minutes: a private repo gets 2,000 free Actions minutes a month (3,000 with GitH
 Student Pack). This job uses about 1,500. If you go over, make the repo public (secrets stay
 secret) or change the cron to every hour.
 
-## Approvals
+## Approvals from your phone
 
 Anything that cannot be undone (send email, delete, publish, spend, invite) is only ever *proposed*.
+Each proposal shows up as a task due today in the **AI Approvals** list in Google Tasks, which you
+see in the Google Tasks app, Gmail and Calendar on your phone.
 
-```powershell
-go run ./cmd/agents approvals
-go run ./cmd/agents approve <id>
-go run ./cmd/agents reject <id>
-```
+- **Tick the task** to approve it.
+- **Delete the task** to reject it.
 
-Phase 0 note: these commands act on your local `state` folder. Approving from your phone for the
-GitHub Actions runs is part of phase 1 (the queue will move into a Google Tasks list).
+The next run (within 30 minutes on GitHub Actions) picks up your choice. Your own to-dos from the
+email and calendar agents go to the **AI Agents** list, also due on the day they matter.
+
+On the PC you can still use `go run ./cmd/agents approvals`, `approve <id>` and `reject <id>`.

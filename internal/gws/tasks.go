@@ -2,11 +2,13 @@ package gws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	"google.golang.org/api/tasks/v1"
 )
@@ -66,13 +68,35 @@ func (tw *TaskWriter) Add(title, notes string, due time.Time) (bool, error) {
 		fmt.Printf("  [dry-run] task: %s\n", title)
 		return true, nil
 	}
+	_, err := tw.Insert(title, notes, due)
+	return err == nil, err
+}
+
+// Insert always creates a task and returns its id (no de-duplication).
+func (tw *TaskWriter) Insert(title, notes string, due time.Time) (string, error) {
 	t := &tasks.Task{Title: title, Notes: notes}
 	if !due.IsZero() {
 		d := time.Date(due.Year(), due.Month(), due.Day(), 0, 0, 0, 0, time.UTC)
 		t.Due = d.Format(time.RFC3339)
 	}
-	_, err := tw.svc.Tasks.Insert(tw.listID, t).Do()
-	return err == nil, err
+	created, err := tw.svc.Tasks.Insert(tw.listID, t).Do()
+	if err != nil {
+		return "", err
+	}
+	return created.Id, nil
+}
+
+// Status reports whether a task was checked off (done) or deleted (gone).
+func (tw *TaskWriter) Status(taskID string) (done, gone bool, err error) {
+	t, err := tw.svc.Tasks.Get(tw.listID, taskID).Do()
+	var gerr *googleapi.Error
+	if errors.As(err, &gerr) && gerr.Code == http.StatusNotFound {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return t.Status == "completed", t.Deleted, nil
 }
 
 func norm(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
