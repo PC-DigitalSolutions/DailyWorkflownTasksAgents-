@@ -133,6 +133,12 @@ Lesson 15 "Reading the account list" "internal\config\config.go" '^func parseAcc
     "Tokens may contain '=' themselves, which is why Cut (first match only) is the right tool.",
     "config_test.go checks this with a messy example. Run: go test ./internal/config")
 
+Lesson 16 "Batching: 10 emails per AI call" "internal\agents\email\email.go" '^func triageAll\(' @(
+    "for start := 0; start < len(mails); start += n is Go's classic counting loop, jumping 10 at a time.",
+    "mails[start:min(start+n, len(mails))] slices out one batch; min stops it running past the end.",
+    "Short ids (e0, e1...) keep the AI's answer small so it is not cut off.",
+    "fmt.Sscanf(r.ID, ""e%d"", &i) reads the number back out of 'e3'. &i passes i's address so Sscanf can fill it in.")
+
 Clear-Host
 Write-Host "Done! Try it yourself:" -ForegroundColor Green
 Write-Host "  go vet ./...        # find common mistakes"
