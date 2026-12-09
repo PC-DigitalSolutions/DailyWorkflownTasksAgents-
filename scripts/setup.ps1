@@ -60,8 +60,14 @@ if ((Get-EnvValue "GOOGLE_CLIENT_ID") -and (Get-EnvValue "GOOGLE_CLIENT_SECRET")
     Start-Process "https://console.cloud.google.com/apis/library/tasks.googleapis.com"
     Read-Host "Press Enter when all three are enabled"
 
-    Write-Host " c. Consent screen: Get started > app name 'Daily Agents', your email,"
-    Write-Host "    audience External, then Audience > Test users > add the Gmail the agents will manage."
+    Write-Host " c. Consent screen: Get started > app name 'Daily Agents', your email, audience External."
+    Write-Host "    Then Audience > Test users > Add users, and add EVERY Gmail the agents will manage."
+    $want = Get-EnvValue "ACCOUNTS_TO_CONNECT"
+    if ($want) {
+        Set-Clipboard ($want -replace "\s+", ", ")
+        Write-Host "    Your list is copied to the clipboard, just paste it:" -ForegroundColor Yellow
+        Write-Host "    $want"
+    }
     Start-Process "https://console.cloud.google.com/auth/overview"
     Read-Host "Press Enter when done"
 
@@ -74,28 +80,39 @@ if ((Get-EnvValue "GOOGLE_CLIENT_ID") -and (Get-EnvValue "GOOGLE_CLIENT_SECRET")
     Write-Host "Saved to .env" -ForegroundColor Green
 }
 
-# ---------- 3. Google sign-in ----------
-Step 3 "Sign in with the Gmail account the agents will manage"
-if (Get-EnvValue "GOOGLE_REFRESH_TOKEN") {
-    Write-Host "Already set. Skipping." -ForegroundColor Green
-} else {
-    Write-Host "Your browser will open. Pick the account, then click Continue on the"
-    Write-Host "'Google hasn't verified this app' screen (it is your own app) and allow access."
-    $script:tok = ""
+# ---------- 3. Google sign-in, once per Gmail ----------
+Step 3 "Connect each Gmail account (one browser sign-in per account)"
+function Get-Accounts { (Get-EnvValue "GOOGLE_ACCOUNTS") -split "\s+" | Where-Object { $_ -match "=" } }
+while ($true) {
+    $have = @(Get-Accounts | ForEach-Object { ($_ -split "=", 2)[0] })
+    Write-Host "Connected so far ($($have.Count)): $($have -join ', ')" -ForegroundColor Green
+    $want = (Get-EnvValue "ACCOUNTS_TO_CONNECT") -split "\s+" | Where-Object { $_ -and ($have -notcontains $_.ToLower()) }
+    if ($want) { Write-Host "Still to connect: $($want -join ', ')" -ForegroundColor Yellow }
+    $a = Read-Host "Press Enter to connect an account, or type 'done'"
+    if ($a -eq "done") { break }
+
+    Write-Host "Your browser will open. Pick the account, click Continue on the"
+    Write-Host "'Google hasn't verified this app' screen (it is your own app), and allow access."
+    Write-Host "Tip: if the wrong account is picked, use 'Use another account' in the browser."
+    $script:acct = ""
     $ErrorActionPreference = "Continue"
     go run ./cmd/agents auth 2>&1 | ForEach-Object {
         $line = "$_"
-        if ($line -match "^GOOGLE_REFRESH_TOKEN=(.+)$") {
-            $script:tok = $Matches[1].Trim()
-            Write-Host "GOOGLE_REFRESH_TOKEN=(hidden, saved to .env)"
+        if ($line -match "^GOOGLE_ACCOUNT=(.+)$") {
+            $script:acct = $Matches[1].Trim()
+            Write-Host "Token received (hidden, saved to .env)"
         } else { Write-Host $line }
     }
     $ErrorActionPreference = "Stop"
-    if (-not $script:tok) { throw "Sign-in did not return a token. Re-run this script to try again." }
-    Set-EnvValue "GOOGLE_REFRESH_TOKEN" $script:tok
-    Write-Host "Saved to .env" -ForegroundColor Green
+    if (-not $script:acct) { Write-Host "Sign-in did not finish. Try again." -ForegroundColor Red; continue }
+    $email = ($script:acct -split "=", 2)[0]
+    $list = @(Get-Accounts | Where-Object { -not $_.StartsWith("$email=") }) + $script:acct
+    Set-EnvValue "GOOGLE_ACCOUNTS" ($list -join " ")
+    if (-not (Get-EnvValue "PRIMARY_ACCOUNT")) {
+        Set-EnvValue "PRIMARY_ACCOUNT" $email
+        Write-Host "$email will hold your AI Agents and AI Approvals task lists." -ForegroundColor Green
+    }
 }
-
 # ---------- 4. Safe test run ----------
 Step 4 "First test run (DRY_RUN: reads only, writes nothing)"
 $ErrorActionPreference = "Continue"

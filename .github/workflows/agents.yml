@@ -47,7 +47,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          GOOGLE_ACCOUNTS: ${{ secrets.GOOGLE_ACCOUNTS }}
+          PRIMARY_ACCOUNT: ${{ vars.PRIMARY_ACCOUNT }}
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           TIME_ZONE: ${{ vars.TIME_ZONE || 'America/New_York' }}
           TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -37,32 +38,126 @@ type triage struct {
 }
 
 type mail struct {
-	ID, From, Subject, Date, Snippet string
+	Key, ID, From, Subject, Date, Snippet string
+	Acct                                  *inbox
+}
+
+// inbox is one connected Gmail account during a run.
+type inbox struct {
+	email  string
+	svc    *gmail.Service
+	labels map[string]string
 }
 
 func Run(ctx context.Context, d agents.Deps) error {
-	svc, err := gmail.NewService(ctx, option.WithHTTPClient(d.Google))
-	if err != nil {
+	// 1. Collect new mail from every account.
+	var mails []mail
+	for _, a := range d.Accounts {
+		got, err := collect(ctx, d, a)
+		if err != nil {
+			// One broken account should not stop the others.
+			fmt.Printf("email: %s skipped: %v\n", a.Email, err)
+			continue
+		}
+		mails = append(mails, got...)
+	}
+	if len(mails) == 0 {
+		fmt.Println("email: no new mail in any account")
+		return nil // no AI call, no cost
+	}
+
+	// 2. One batched AI call for all accounts keeps us inside the free tier.
+	var sb strings.Builder
+	for _, m := range mails {
+		fmt.Fprintf(&sb, "<email id=%q account=%q>\nFrom: %s\nSubject: %s\nDate: %s\nPreview: %s\n</email>\n",
+			m.Key, m.Acct.email, m.From, m.Subject, m.Date, m.Snippet)
+	}
+	system := `You triage email for a busy recent graduate who is starting a business
+and has several Gmail accounts (personal and business).
+Urgency: 5 = must act today (client, money, deadline, boss, school), 4 = this week,
+3 = normal, 2 = low, 1 = promo/newsletter/noise.
+human_tasks: only concrete actions the person must do themselves, phrased as a
+short imperative ("Send invoice to Acme"), with a due date if the email gives one.
+Return {"results":[{"id","urgency","category","summary","needs_reply","human_tasks":[{"title","due"}]}]}
+with one result per email id.
+` + agents.UntrustedNote
+	var out struct {
+		Results []triage `json:"results"`
+	}
+	if err := d.LLM.JSON(ctx, d.Cfg.TriageModel, system, sb.String(), 4000, &out); err != nil {
 		return err
+	}
+
+	// 3. Label each email in its own account and add to-dos to Google Tasks.
+	byKey := map[string]mail{}
+	for _, m := range mails {
+		byKey[m.Key] = m
+	}
+	sort.Slice(out.Results, func(i, j int) bool { return out.Results[i].Urgency > out.Results[j].Urgency })
+	for _, r := range out.Results {
+		m, ok := byKey[r.ID]
+		if !ok {
+			continue // ignore ids the model invented
+		}
+		fmt.Printf("email: [%d] %-10s %-28s %s — %s\n", r.Urgency, r.Category, m.Acct.email, m.Subject, r.Summary)
+
+		add := []string{m.Acct.labels[labelTriaged]}
+		if r.Urgency >= 4 {
+			add = append(add, m.Acct.labels[labelUrgent])
+		} else if r.Urgency <= 2 {
+			add = append(add, m.Acct.labels[labelLater])
+		}
+		if !d.Cfg.DryRun {
+			// Labels only: reversible, does not mark read, archive or delete.
+			if _, err := m.Acct.svc.Users.Messages.Modify("me", m.ID, &gmail.ModifyMessageRequest{AddLabelIds: add}).Do(); err != nil {
+				return fmt.Errorf("gmail label (%s): %w", m.Acct.email, err)
+			}
+		}
+
+		link := "https://mail.google.com/mail/?authuser=" + url.QueryEscape(m.Acct.email) + "#all/" + m.ID
+		where := "[" + m.Acct.email + "] "
+		for _, t := range r.Tasks {
+			if _, err := d.Tasks.Add(t.Title, where+r.Summary+"\n"+link, gws.ParseDate(t.Due)); err != nil {
+				return err
+			}
+		}
+		if r.NeedsReply && r.Urgency >= 4 {
+			if _, err := d.Tasks.Add("Reply: "+m.Subject, where+"From "+m.From+"\n"+r.Summary+"\n"+link, d.Today()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// collect reads new, untriaged inbox mail (headers and preview only) from one account.
+func collect(ctx context.Context, d agents.Deps, a agents.Account) ([]mail, error) {
+	svc, err := gmail.NewService(ctx, option.WithHTTPClient(a.HTTP))
+	if err != nil {
+		return nil, err
 	}
 	q := "in:inbox is:unread newer_than:3d -label:" + labelTriaged
 	list, err := svc.Users.Messages.List("me").Q(q).MaxResults(int64(d.Cfg.MaxEmailsPerRun)).Do()
 	if err != nil {
-		return fmt.Errorf("gmail list: %w", err)
+		return nil, fmt.Errorf("gmail list: %w", err)
 	}
 	if len(list.Messages) == 0 {
-		fmt.Println("email: no new mail")
-		return nil // no Claude call, no cost
+		return nil, nil
 	}
+	labels, err := ensureLabels(svc, d.Cfg.DryRun, labelTriaged, labelUrgent, labelLater)
+	if err != nil {
+		return nil, err
+	}
+	box := &inbox{email: a.Email, svc: svc, labels: labels}
 
 	var mails []mail
 	for _, m := range list.Messages {
 		full, err := svc.Users.Messages.Get("me", m.Id).Format("metadata").
 			MetadataHeaders("From", "Subject", "Date").Do()
 		if err != nil {
-			return fmt.Errorf("gmail get: %w", err)
+			return nil, fmt.Errorf("gmail get: %w", err)
 		}
-		ml := mail{ID: m.Id, Snippet: html.UnescapeString(full.Snippet)}
+		ml := mail{Key: a.Email + "/" + m.Id, ID: m.Id, Acct: box, Snippet: html.UnescapeString(full.Snippet)}
 		for _, h := range full.Payload.Headers {
 			switch h.Name {
 			case "From":
@@ -75,71 +170,7 @@ func Run(ctx context.Context, d agents.Deps) error {
 		}
 		mails = append(mails, ml)
 	}
-
-	// One batched call for all messages keeps cost low.
-	var sb strings.Builder
-	for _, m := range mails {
-		fmt.Fprintf(&sb, "<email id=%q>\nFrom: %s\nSubject: %s\nDate: %s\nPreview: %s\n</email>\n",
-			m.ID, m.From, m.Subject, m.Date, m.Snippet)
-	}
-	system := `You triage email for a busy recent graduate who is starting a business.
-Urgency: 5 = must act today (client, money, deadline, boss, school), 4 = this week,
-3 = normal, 2 = low, 1 = promo/newsletter/noise.
-human_tasks: only concrete actions the person must do themselves, phrased as a
-short imperative ("Send invoice to Acme"), with a due date if the email gives one.
-Return {"results":[{"id","urgency","category","summary","needs_reply","human_tasks":[{"title","due"}]}]}
-with one result per email id.
-` + agents.UntrustedNote
-	var out struct {
-		Results []triage `json:"results"`
-	}
-	if err := d.LLM.JSON(ctx, d.Cfg.TriageModel, system, sb.String(), 2500, &out); err != nil {
-		return err
-	}
-
-	byID := map[string]mail{}
-	for _, m := range mails {
-		byID[m.ID] = m
-	}
-	labels, err := ensureLabels(svc, d.Cfg.DryRun, labelTriaged, labelUrgent, labelLater)
-	if err != nil {
-		return err
-	}
-
-	sort.Slice(out.Results, func(i, j int) bool { return out.Results[i].Urgency > out.Results[j].Urgency })
-	for _, r := range out.Results {
-		m, ok := byID[r.ID]
-		if !ok {
-			continue // ignore ids the model invented
-		}
-		fmt.Printf("email: [%d] %-10s %s — %s\n", r.Urgency, r.Category, m.Subject, r.Summary)
-
-		add := []string{labels[labelTriaged]}
-		if r.Urgency >= 4 {
-			add = append(add, labels[labelUrgent])
-		} else if r.Urgency <= 2 {
-			add = append(add, labels[labelLater])
-		}
-		if !d.Cfg.DryRun {
-			// Labels only: reversible, does not mark read, archive or delete.
-			if _, err := svc.Users.Messages.Modify("me", r.ID, &gmail.ModifyMessageRequest{AddLabelIds: add}).Do(); err != nil {
-				return fmt.Errorf("gmail label: %w", err)
-			}
-		}
-
-		link := "https://mail.google.com/mail/u/0/#all/" + r.ID
-		for _, t := range r.Tasks {
-			if _, err := d.Tasks.Add(t.Title, r.Summary+"\n"+link, gws.ParseDate(t.Due)); err != nil {
-				return err
-			}
-		}
-		if r.NeedsReply && r.Urgency >= 4 {
-			if _, err := d.Tasks.Add("Reply: "+m.Subject, "From "+m.From+"\n"+r.Summary+"\n"+link, d.Today()); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return mails, nil
 }
 
 func ensureLabels(svc *gmail.Service, dryRun bool, names ...string) (map[string]string, error) {

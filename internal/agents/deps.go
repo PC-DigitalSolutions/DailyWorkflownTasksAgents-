@@ -12,14 +12,20 @@ import (
 	"dailyagents/internal/state"
 )
 
+// Account is one connected Gmail with a ready-to-use Google client.
+type Account struct {
+	Email string
+	HTTP  *http.Client
+}
+
 type Deps struct {
-	Cfg    config.Config
-	LLM    *llm.Client
-	Guard  *guard.Queue
-	State  *state.Store
-	Google *http.Client
-	Tasks  *gws.TaskWriter
-	Loc    *time.Location
+	Cfg      config.Config
+	LLM      *llm.Client
+	Guard    *guard.Queue
+	State    *state.Store
+	Accounts []Account       // every inbox and calendar to read
+	Tasks    *gws.TaskWriter // to-dos go to the primary account's Google Tasks
+	Loc      *time.Location
 }
 
 // Today is midnight today in the user's time zone.

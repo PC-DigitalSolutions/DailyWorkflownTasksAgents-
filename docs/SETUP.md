@@ -32,7 +32,7 @@ To switch to Claude later, set `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` 
 1. Open https://console.cloud.google.com and create a project named `daily-agents`.
 2. **APIs & Services > Library**: enable **Gmail API**, **Google Calendar API** and **Google Tasks API**.
 3. **Google Auth Platform > Branding / Audience**: choose **External**, fill in the app name and your email,
-   and add your own Gmail address under **Test users**.
+   and add **every** Gmail the agents will manage under **Test users** (up to 100).
 4. **Data access**: add the scopes `gmail.modify`, `calendar.readonly` and `tasks`.
 5. **Clients > Create client**: type **Desktop app**. Copy the client ID and client secret.
 
@@ -54,7 +54,7 @@ go run ./cmd/agents auth
 ```
 
 A browser opens. Sign in with the Gmail account the agents should manage, and paste the printed
-`GOOGLE_REFRESH_TOKEN=...` line into `.env`.
+line into `.env`. Repeat the sign-in once per Gmail account; `scripts\setup.ps1` does this in a loop and keeps them all in `GOOGLE_ACCOUNTS`. All inboxes are triaged together in one AI call, and every to-do and approval goes to the Google Tasks of `PRIMARY_ACCOUNT`.
 
 ## 5. First run (safe, read-only)
 
@@ -74,7 +74,8 @@ gh auth login
 gh secret set GEMINI_API_KEY
 gh secret set GOOGLE_CLIENT_ID
 gh secret set GOOGLE_CLIENT_SECRET
-gh secret set GOOGLE_REFRESH_TOKEN
+gh secret set GOOGLE_ACCOUNTS     # paste the GOOGLE_ACCOUNTS value from .env
+gh variable set PRIMARY_ACCOUNT --body "you@gmail.com"
 gh variable set TIME_ZONE --body "America/New_York"
 gh variable set DRY_RUN --body "true"
 ```

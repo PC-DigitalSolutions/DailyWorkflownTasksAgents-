@@ -120,6 +120,19 @@ Lesson 13 "Approve from your phone" "internal\approvals\approvals.go" '^func Syn
     "Named return values: Status returns (done, gone bool, err error), so each result has a name.",
     "errors.As(err, &gerr) checks if an error is a specific type (here: Google said 404 Not Found).")
 
+Lesson 14 "Many Gmail accounts, one AI call" "internal\agents\email\email.go" '^func Run\(' @(
+    "for _, a := range d.Accounts loops over every connected Gmail.",
+    "If one account fails, 'continue' skips it so the other inboxes still get triaged.",
+    "append(mails, got...) adds all items of one slice to another (the ... spreads them).",
+    "All inboxes go into ONE Gemini request: fewer calls keeps you inside the free daily limit.",
+    "Each email gets a key 'account/messageID' so results land back in the right inbox.")
+
+Lesson 15 "Reading the account list" "internal\config\config.go" '^func parseAccounts' @(
+    "strings.Fields splits on any spaces or new lines.",
+    "strings.Cut(f, ""="") splits at the FIRST '=' and returns (before, after, found).",
+    "Tokens may contain '=' themselves, which is why Cut (first match only) is the right tool.",
+    "config_test.go checks this with a messy example. Run: go test ./internal/config")
+
 Clear-Host
 Write-Host "Done! Try it yourself:" -ForegroundColor Green
 Write-Host "  go vet ./...        # find common mistakes"

@@ -12,9 +12,12 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/option"
 )
 
 // Least privilege: Gmail modify allows labels and drafts but not permanent
@@ -105,4 +108,17 @@ func openBrowser(url string) {
 	default:
 		exec.Command("xdg-open", url).Start()
 	}
+}
+
+// WhoAmI returns the Gmail address of the signed-in account.
+func WhoAmI(ctx context.Context, hc *http.Client) (string, error) {
+	svc, err := gmail.NewService(ctx, option.WithHTTPClient(hc))
+	if err != nil {
+		return "", err
+	}
+	p, err := svc.Users.GetProfile("me").Do()
+	if err != nil {
+		return "", err
+	}
+	return strings.ToLower(p.EmailAddress), nil
 }

@@ -99,12 +99,20 @@ func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	hc := gws.HTTPClient(ctx, gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret), cfg.GoogleRefreshToken)
+	// One Google client per connected Gmail. Tasks live in the primary account.
+	oc := gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret)
+	var accts []agents.Account
+	for _, a := range cfg.Accounts {
+		accts = append(accts, agents.Account{Email: a.Email, HTTP: gws.HTTPClient(ctx, oc, a.RefreshToken)})
+	}
+	hc := gws.HTTPClient(ctx, oc, cfg.Primary().RefreshToken)
 	tw, err := gws.NewTaskWriter(ctx, hc, cfg.TaskListName, cfg.DryRun)
 	if err != nil {
 		return err
 	}
-	d := agents.Deps{Cfg: cfg, LLM: llm.New(llm.Provider(cfg.Provider), cfg.LLMKey(), cfg.MaxTokensPerRun), Guard: q, State: st, Google: hc, Tasks: tw, Loc: loc}
+	d := agents.Deps{Cfg: cfg, LLM: llm.New(llm.Provider(cfg.Provider), cfg.LLMKey(), cfg.MaxTokensPerRun),
+		Guard: q, State: st, Accounts: accts, Tasks: tw, Loc: loc}
+	fmt.Printf("accounts: %d connected, tasks go to %s\n", len(accts), cfg.Primary().Email)
 
 	if cfg.DryRun {
 		fmt.Println("DRY_RUN is on: no labels or tasks will be written. Set DRY_RUN=false when ready.")
@@ -165,12 +173,17 @@ func cmdAuth(ctx context.Context, cfg config.Config) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	rt, err := gws.Login(ctx, gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret))
+	oc := gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret)
+	rt, err := gws.Login(ctx, oc)
 	if err != nil {
 		return err
 	}
-	fmt.Println("\nSuccess. Add this line to your .env and to GitHub secrets as GOOGLE_REFRESH_TOKEN:")
-	fmt.Println("GOOGLE_REFRESH_TOKEN=" + rt)
+	email, err := gws.WhoAmI(ctx, gws.HTTPClient(ctx, oc, rt))
+	if err != nil {
+		return fmt.Errorf("signed in, but could not read the address: %w", err)
+	}
+	fmt.Println("\nSuccess, connected " + email + ". Add this to GOOGLE_ACCOUNTS in .env (setup.ps1 does it for you):")
+	fmt.Println("GOOGLE_ACCOUNT=" + email + "=" + rt)
 	return nil
 }
 

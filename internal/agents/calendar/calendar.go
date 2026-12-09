@@ -28,32 +28,30 @@ type plan struct {
 }
 
 func Run(ctx context.Context, d agents.Deps) error {
-	svc, err := gcal.NewService(ctx, option.WithHTTPClient(d.Google))
-	if err != nil {
-		return err
-	}
 	now := time.Now().In(d.Loc)
-	evs, err := svc.Events.List("primary").
-		TimeMin(now.Add(-48 * time.Hour).Format(time.RFC3339)). // recent past, for follow-ups
-		TimeMax(now.Add(7 * 24 * time.Hour).Format(time.RFC3339)).
-		SingleEvents(true).OrderBy("startTime").MaxResults(60).Do()
-	if err != nil {
-		return fmt.Errorf("calendar list: %w", err)
-	}
-	if len(evs.Items) == 0 {
-		fmt.Println("calendar: nothing in the next 7 days")
-		return nil
-	}
-
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Now: %s\n", now.Format("Mon 2006-01-02 15:04 MST"))
-	for _, e := range evs.Items {
-		start := e.Start.DateTime
-		if start == "" {
-			start = e.Start.Date + " (all day)"
+	count := 0
+	for _, a := range d.Accounts {
+		evs, err := events(ctx, a, now)
+		if err != nil {
+			fmt.Printf("calendar: %s skipped: %v\n", a.Email, err)
+			continue
 		}
-		fmt.Fprintf(&sb, "<event id=%q>\nTitle: %s\nStart: %s\nAttendees: %d\nNotes: %s\n</event>\n",
-			e.Id, e.Summary, start, len(e.Attendees), clip(e.Description, 300))
+		for _, e := range evs {
+			start := e.Start.DateTime
+			if start == "" {
+				start = e.Start.Date + " (all day)"
+			}
+			// The id carries the account so the same meeting in two calendars stays distinct.
+			fmt.Fprintf(&sb, "<event id=%q calendar=%q>\nTitle: %s\nStart: %s\nAttendees: %d\nNotes: %s\n</event>\n",
+				a.Email+"/"+e.Id, a.Email, e.Summary, start, len(e.Attendees), clip(e.Description, 300))
+			count++
+		}
+	}
+	if count == 0 {
+		fmt.Println("calendar: nothing in the next 7 days")
+		return nil
 	}
 	system := `You plan the week for a busy recent graduate starting a business.
 From the events, produce:
@@ -90,4 +88,20 @@ func clip(s string, n int) string {
 		return s[:n] + "..."
 	}
 	return s
+}
+
+// events lists one account's primary calendar from 2 days ago to 7 days ahead.
+func events(ctx context.Context, a agents.Account, now time.Time) ([]*gcal.Event, error) {
+	svc, err := gcal.NewService(ctx, option.WithHTTPClient(a.HTTP))
+	if err != nil {
+		return nil, err
+	}
+	res, err := svc.Events.List("primary").
+		TimeMin(now.Add(-48 * time.Hour).Format(time.RFC3339)). // recent past, for follow-ups
+		TimeMax(now.Add(7 * 24 * time.Hour).Format(time.RFC3339)).
+		SingleEvents(true).OrderBy("startTime").MaxResults(60).Do()
+	if err != nil {
+		return nil, fmt.Errorf("calendar list: %w", err)
+	}
+	return res.Items, nil
 }

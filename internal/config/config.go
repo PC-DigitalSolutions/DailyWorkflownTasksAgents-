@@ -19,7 +19,8 @@ type Config struct {
 
 	GoogleClientID     string
 	GoogleClientSecret string
-	GoogleRefreshToken string
+	Accounts           []Account // every Gmail the agents manage
+	PrimaryAccount     string    // the account whose Google Tasks get the to-dos and approvals
 
 	DryRun          bool // when true, nothing is written anywhere except local state
 	MaxEmailsPerRun int
@@ -54,7 +55,8 @@ func Load() Config {
 		WriterModel:        model("WRITER_MODEL"),
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		GoogleRefreshToken: os.Getenv("GOOGLE_REFRESH_TOKEN"),
+		Accounts:           parseAccounts(os.Getenv("GOOGLE_ACCOUNTS"), os.Getenv("GOOGLE_REFRESH_TOKEN")),
+		PrimaryAccount:     strings.ToLower(os.Getenv("PRIMARY_ACCOUNT")),
 		DryRun:             getBool("DRY_RUN", true), // safe by default
 		MaxEmailsPerRun:    getInt("MAX_EMAILS_PER_RUN", 25),
 		MaxTokensPerRun:    getInt("MAX_TOKENS_PER_RUN", 40000),
@@ -82,13 +84,45 @@ func (c Config) RequireGoogle() error {
 	if c.GoogleClientSecret == "" {
 		missing = append(missing, "GOOGLE_CLIENT_SECRET")
 	}
-	if c.GoogleRefreshToken == "" {
-		missing = append(missing, "GOOGLE_REFRESH_TOKEN (run: go run ./cmd/agents auth)")
+	if len(c.Accounts) == 0 {
+		missing = append(missing, "GOOGLE_ACCOUNTS (run: go run ./cmd/agents auth)")
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("missing settings: %s", strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// Account is one connected Gmail and its long-lived sign-in token.
+type Account struct {
+	Email        string
+	RefreshToken string
+}
+
+// Primary returns the account that holds the Google Tasks lists.
+func (c Config) Primary() Account {
+	for _, a := range c.Accounts {
+		if a.Email == c.PrimaryAccount {
+			return a
+		}
+	}
+	return c.Accounts[0]
+}
+
+// parseAccounts reads "email=token email=token ..." (spaces or new lines).
+// A single legacy GOOGLE_REFRESH_TOKEN still works as one unnamed account.
+func parseAccounts(list, legacy string) []Account {
+	var out []Account
+	for _, f := range strings.Fields(list) {
+		email, tok, ok := strings.Cut(f, "=")
+		if ok && email != "" && tok != "" {
+			out = append(out, Account{Email: strings.ToLower(email), RefreshToken: tok})
+		}
+	}
+	if len(out) == 0 && legacy != "" {
+		out = append(out, Account{Email: "me", RefreshToken: legacy})
+	}
+	return out
 }
 
 func get(k, def string) string {
