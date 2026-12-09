@@ -66,25 +66,10 @@ func Run(ctx context.Context, d agents.Deps) error {
 		return nil // no AI call, no cost
 	}
 
-	// 2. One batched AI call for all accounts keeps us inside the free tier.
-	var sb strings.Builder
-	for _, m := range mails {
-		fmt.Fprintf(&sb, "<email id=%q account=%q>\nFrom: %s\nSubject: %s\nDate: %s\nPreview: %s\n</email>\n",
-			m.Key, m.Acct.email, m.From, m.Subject, m.Date, m.Snippet)
-	}
-	system := `You triage email for a busy recent graduate who is starting a business
-and has several Gmail accounts (personal and business).
-Urgency: 5 = must act today (client, money, deadline, boss, school), 4 = this week,
-3 = normal, 2 = low, 1 = promo/newsletter/noise.
-human_tasks: only concrete actions the person must do themselves, phrased as a
-short imperative ("Send invoice to Acme"), with a due date if the email gives one.
-Return {"results":[{"id","urgency","category","summary","needs_reply","human_tasks":[{"title","due"}]}]}
-with one result per email id.
-` + agents.UntrustedNote
-	var out struct {
-		Results []triage `json:"results"`
-	}
-	if err := d.LLM.JSON(ctx, d.Cfg.TriageModel, system, sb.String(), 4000, &out); err != nil {
+	// 2. Ask the AI in batches. Big batches get their answer cut off, small
+	// ones waste free-tier requests; 10 emails per call is a good middle.
+	results, err := triageAll(ctx, d, mails, 10)
+	if err != nil {
 		return err
 	}
 
@@ -93,8 +78,8 @@ with one result per email id.
 	for _, m := range mails {
 		byKey[m.Key] = m
 	}
-	sort.Slice(out.Results, func(i, j int) bool { return out.Results[i].Urgency > out.Results[j].Urgency })
-	for _, r := range out.Results {
+	sort.Slice(results, func(i, j int) bool { return results[i].Urgency > results[j].Urgency })
+	for _, r := range results {
 		m, ok := byKey[r.ID]
 		if !ok {
 			continue // ignore ids the model invented
@@ -128,6 +113,49 @@ with one result per email id.
 		}
 	}
 	return nil
+}
+
+const triagePrompt = `You triage email for a busy recent graduate who is starting a business
+and has several Gmail accounts (personal and business).
+Urgency: 5 = must act today (client, money, deadline, boss, school), 4 = this week,
+3 = normal, 2 = low, 1 = promo/newsletter/noise.
+summary: at most 12 words.
+human_tasks: only concrete actions the person must do themselves, phrased as a
+short imperative ("Send invoice to Acme"), with a due date if the email gives one.
+Usually empty.
+Return {"results":[{"id","urgency","category","summary","needs_reply","human_tasks":[{"title","due"}]}]}
+with exactly one result per email id.
+`
+
+// triageAll sends mails to the AI in batches of size n and returns all results
+// with each id mapped back to the email's full key.
+func triageAll(ctx context.Context, d agents.Deps, mails []mail, n int) ([]triage, error) {
+	var all []triage
+	for start := 0; start < len(mails); start += n {
+		batch := mails[start:min(start+n, len(mails))]
+
+		// Short ids like "e3" keep the answer small; we map them back below.
+		var sb strings.Builder
+		for i, m := range batch {
+			fmt.Fprintf(&sb, "<email id=\"e%d\" account=%q>\nFrom: %s\nSubject: %s\nDate: %s\nPreview: %s\n</email>\n",
+				i, m.Acct.email, m.From, m.Subject, m.Date, m.Snippet)
+		}
+		var out struct {
+			Results []triage `json:"results"`
+		}
+		if err := d.LLM.JSON(ctx, d.Cfg.TriageModel, triagePrompt+agents.UntrustedNote, sb.String(), 8000, &out); err != nil {
+			return all, fmt.Errorf("emails %d-%d: %w", start+1, start+len(batch), err)
+		}
+		for _, r := range out.Results {
+			var i int
+			if _, err := fmt.Sscanf(r.ID, "e%d", &i); err != nil || i < 0 || i >= len(batch) {
+				continue // ignore ids the model invented
+			}
+			r.ID = batch[i].Key
+			all = append(all, r)
+		}
+	}
+	return all, nil
 }
 
 // collect reads new, untriaged inbox mail (headers and preview only) from one account.

@@ -40,6 +40,10 @@ func Run(ctx context.Context, d agents.Deps) error {
 		}
 		for _, e := range evs {
 			start := e.Start.DateTime
+			// Show times in your own time zone, not UTC.
+			if t, err := time.Parse(time.RFC3339, start); err == nil {
+				start = t.In(d.Loc).Format("Mon Jan 2 3:04 PM")
+			}
 			if start == "" {
 				start = e.Start.Date + " (all day)"
 			}

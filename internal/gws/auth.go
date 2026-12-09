@@ -62,8 +62,9 @@ func Login(ctx context.Context, conf *oauth2.Config) (string, error) {
 			return
 		}
 		if r.URL.Query().Get("state") != state {
-			errCh <- errors.New("state mismatch, try again")
-			http.Error(w, "state mismatch", http.StatusBadRequest)
+			// An old sign-in tab (from an earlier account) reloaded. Ignore it
+			// and keep waiting for the sign-in we just started.
+			http.Error(w, "This is an old sign-in tab. Close it and use the newest one.", http.StatusBadRequest)
 			return
 		}
 		if e := r.URL.Query().Get("error"); e != "" {

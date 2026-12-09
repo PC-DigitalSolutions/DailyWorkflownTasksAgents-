@@ -127,7 +127,8 @@ func (c *Client) gemini(ctx context.Context, model, system, user string, maxToke
 	}
 	var r struct {
 		Candidates []struct {
-			Content gContent `json:"content"`
+			Content      gContent `json:"content"`
+			FinishReason string   `json:"finishReason"`
 		} `json:"candidates"`
 		UsageMetadata struct {
 			TotalTokenCount int `json:"totalTokenCount"`
@@ -143,12 +144,16 @@ func (c *Client) gemini(ctx context.Context, model, system, user string, maxToke
 	if status != http.StatusOK {
 		return "", 0, fmt.Errorf("gemini: %d %s", status, errMsg(r.Error, raw))
 	}
+	if len(r.Candidates) == 0 {
+		return "", 0, fmt.Errorf("gemini: empty answer: %s", truncate(string(raw), 300))
+	}
+	cand := r.Candidates[0]
+	if cand.FinishReason == "MAX_TOKENS" {
+		return "", r.UsageMetadata.TotalTokenCount, errors.New("gemini: answer was cut off (max tokens); use a smaller batch")
+	}
 	var sb strings.Builder
-	for _, cand := range r.Candidates {
-		for _, p := range cand.Content.Parts {
-			sb.WriteString(p.Text)
-		}
-		break
+	for _, p := range cand.Content.Parts {
+		sb.WriteString(p.Text)
 	}
 	return sb.String(), r.UsageMetadata.TotalTokenCount, nil
 }
