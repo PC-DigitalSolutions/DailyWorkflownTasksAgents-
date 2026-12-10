@@ -59,7 +59,7 @@ func Load() Config {
 		Accounts:           parseAccounts(os.Getenv("GOOGLE_ACCOUNTS"), os.Getenv("GOOGLE_REFRESH_TOKEN")),
 		PrimaryAccount:     strings.ToLower(os.Getenv("PRIMARY_ACCOUNT")),
 		DryRun:             getBool("DRY_RUN", true), // safe by default
-		MaxEmailsPerRun:    getInt("MAX_EMAILS_PER_RUN", 25),
+		MaxEmailsPerRun:    getInt("MAX_EMAILS_PER_RUN", 60),
 		MaxTokensPerRun:    getInt("MAX_TOKENS_PER_RUN", 150000),
 		TimeZone:           get("TIME_ZONE", "America/New_York"),
 		StateDir:           get("STATE_DIR", "state"),

@@ -56,6 +56,10 @@ func main() {
 		err = cmdRun(ctx, cfg, os.Args[2:])
 	case "auth":
 		err = cmdAuth(ctx, cfg)
+	case "markoldread", "undo-markoldread":
+		err = cmdMarkOldRead(ctx, cfg, os.Args[1] == "undo-markoldread")
+	case "stats":
+		err = cmdStats(ctx, cfg)
 	case "retriage":
 		err = cmdRetriage(ctx, cfg)
 	case "approvals":

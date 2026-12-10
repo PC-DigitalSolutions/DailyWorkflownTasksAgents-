@@ -77,7 +77,7 @@ func ensureLabels(svc *gmail.Service, dryRun bool, names ...string) (map[string]
 	}
 	for _, n := range names {
 		want := &gmail.Label{Name: n, LabelListVisibility: "labelShow", MessageListVisibility: "show"}
-		if n == labelTriaged {
+		if n == labelTriaged || n == labelWasUnread {
 			want.LabelListVisibility, want.MessageListVisibility = "labelHide", "hide" // a marker, not for reading
 		}
 		if c, ok := labelColors[n]; ok {
@@ -149,4 +149,47 @@ func ResetAccount(ctx context.Context, a agents.Account, days int) (int, error) 
 		return 0, err
 	}
 	return Reset(svc, days)
+}
+
+// labelWasUnread marks mail that MarkOldRead marked as read, so it can be undone.
+const labelWasUnread = "AI-Was-Unread"
+
+// MarkOldRead marks every unread inbox email older than `days` as read,
+// without AI. Each one gets the hidden AI-Was-Unread label, so UndoMarkOldRead
+// can put it back exactly as it was. Returns how many emails changed.
+func MarkOldRead(ctx context.Context, a agents.Account, days int, undo bool) (int, error) {
+	svc, err := gmail.NewService(ctx, option.WithHTTPClient(a.HTTP))
+	if err != nil {
+		return 0, err
+	}
+	ids, err := ensureLabels(svc, false, labelWasUnread)
+	if err != nil {
+		return 0, err
+	}
+	marker := ids[labelWasUnread]
+	q := fmt.Sprintf("in:inbox is:unread older_than:%dd", days)
+	if undo {
+		q = "label:" + labelWasUnread
+	}
+	var msgIDs []string
+	err = svc.Users.Messages.List("me").Q(q).MaxResults(500).Pages(ctx, func(p *gmail.ListMessagesResponse) error {
+		for _, m := range p.Messages {
+			msgIDs = append(msgIDs, m.Id)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	req := &gmail.BatchModifyMessagesRequest{AddLabelIds: []string{marker}, RemoveLabelIds: []string{"UNREAD"}}
+	if undo {
+		req = &gmail.BatchModifyMessagesRequest{AddLabelIds: []string{"UNREAD"}, RemoveLabelIds: []string{marker}}
+	}
+	for start := 0; start < len(msgIDs); start += 1000 { // Gmail allows 1000 per batch
+		req.Ids = msgIDs[start:min(start+1000, len(msgIDs))]
+		if err := svc.Users.Messages.BatchModify("me", req).Do(); err != nil {
+			return start, err
+		}
+	}
+	return len(msgIDs), nil
 }
