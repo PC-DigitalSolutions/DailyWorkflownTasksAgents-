@@ -83,6 +83,7 @@ func cmdMarkOldRead(ctx context.Context, cfg config.Config, undo bool) error {
 func cmdBacklog(ctx context.Context, cfg config.Config, args []string) error {
 	fs := flag.NewFlagSet("backlog", flag.ExitOnError)
 	max := fs.Int("max", 0, "most emails per account this run (0 = all)")
+	recheck := fs.String("recheck-urgent-before", "", "YYYY/MM/DD: first undo urgent labels from an earlier run on mail before this date")
 	fs.Parse(args)
 	if err := cfg.RequireGoogle(); err != nil {
 		return err
@@ -96,8 +97,20 @@ func cmdBacklog(ctx context.Context, cfg config.Config, args []string) error {
 	for _, a := range cfg.Accounts {
 		accts = append(accts, agents.Account{Email: a.Email, HTTP: gws.HTTPClient(ctx, oc, a.RefreshToken)})
 	}
+	if *recheck != "" {
+		for _, a := range accts {
+			n, err := email.RecheckUrgent(ctx, a, *recheck)
+			fmt.Printf("%s: %d old urgent emails will be checked again (%v)\n", a.Email, n, err)
+		}
+	}
+	// The list of missed emails goes to Google Tasks in the main account.
+	primary := gws.HTTPClient(ctx, oc, cfg.Primary().RefreshToken)
+	tw, err := gws.NewTaskWriter(ctx, primary, "AI Missed Emails", cfg.DryRun)
+	if err != nil {
+		return err
+	}
 	// A big one-time job gets its own, larger token budget (still free tier).
-	d := agents.Deps{Cfg: cfg, LLM: llm.New(llm.Provider(cfg.Provider), cfg.LLMKey(), 3_000_000), Accounts: accts, Loc: loc}
+	d := agents.Deps{Cfg: cfg, LLM: llm.New(llm.Provider(cfg.Provider), cfg.LLMKey(), 3_000_000), Accounts: accts, Tasks: tw, Loc: loc}
 	err = email.RunBacklog(ctx, d, *max)
 	fmt.Printf("%s tokens used: %d\n", cfg.Provider, d.LLM.Used())
 	return err

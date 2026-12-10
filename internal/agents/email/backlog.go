@@ -32,6 +32,7 @@ import (
 	"google.golang.org/api/option"
 
 	"dailyagents/internal/agents"
+	"dailyagents/internal/gws"
 )
 
 const backlogQuery = "in:inbox is:unread older_than:3d -label:" + labelTriaged
@@ -66,8 +67,8 @@ func (c *senderCache) save() error {
 // RunBacklog sorts up to max old unread emails per account (0 = no limit).
 func RunBacklog(ctx context.Context, d agents.Deps, max int) error {
 	cache := loadSenders(d.Cfg.StateDir)
-	rep := &report{}
-	defer rep.write(filepath.Join(d.Cfg.StateDir, "important-emails.md"))
+	rep := loadReport(d.Cfg.StateDir)
+	defer rep.save(d.Cfg.StateDir, d.Tasks)
 	for _, a := range d.Accounts {
 		start := time.Now()
 		n, err := backlogAccount(ctx, d, a, cache, max, rep)
@@ -109,12 +110,12 @@ func backlogAccount(ctx context.Context, d agents.Deps, a agents.Account, cache 
 		fmt.Printf("  %s: %d from the %s tab\n", a.Email, len(ids), r.tab)
 	}
 
-	// 2. The rest: read sender and subject, then decide per sender.
+	// 2. The rest: read sender and subject.
 	ids, err := listIDs(ctx, svc, backlogQuery, max)
 	if err != nil || len(ids) == 0 {
 		return done, err
 	}
-	fmt.Printf("  %s: reading %d more emails (about %s)\n", a.Email, len(ids), (time.Duration(len(ids)) * 25 * time.Millisecond).Round(time.Second))
+	fmt.Printf("  %s: reading %d more emails (about %s)\n", a.Email, len(ids), (time.Duration(len(ids)) * readGap).Round(time.Second))
 	metas, err := fetchMeta(ctx, svc, ids)
 	if err != nil {
 		return done, err
@@ -124,7 +125,8 @@ func backlogAccount(ctx context.Context, d agents.Deps, a agents.Account, cache 
 		bySender[m.sender] = append(bySender[m.sender], m)
 	}
 
-	// Ask the AI only about senders we have never seen.
+	// 3. Ask the AI once per sender we have never seen: is this sender noise
+	// (promos, newsletters) or could its mail matter?
 	var unknown []string
 	for s := range bySender {
 		if _, ok := cache.m[s]; !ok {
@@ -137,31 +139,109 @@ func backlogAccount(ctx context.Context, d agents.Deps, a agents.Account, cache 
 		fmt.Printf("  %s: AI stopped: %v; sorting what is known\n", a.Email, err)
 	}
 
-	// Apply: newest-30-days urgent mail also gets a star.
-	recent := time.Now().Add(-30 * 24 * time.Hour)
+	// 4. Noise senders: label all their mail in bulk. Senders that might matter:
+	// look at each email on its own, so one bank's ads don't drown its real alerts.
+	var careful []meta
 	for s, ms := range bySender {
 		v, ok := cache.m[s]
 		if !ok {
 			continue // not classified yet; next run will retry
 		}
-		var starIDs, plainIDs []string
+		if mightMatter(v) {
+			careful = append(careful, ms...)
+			continue
+		}
+		var msgIDs []string
 		for _, m := range ms {
-			rep.add(a.Email, m, v)
-			if v.Urgency >= 4 && m.date.After(recent) {
-				starIDs = append(starIDs, m.id)
-			} else {
-				plainIDs = append(plainIDs, m.id)
-			}
+			msgIDs = append(msgIDs, m.id)
 		}
-		if err := apply(svc, d, labels, plainIDs, v, false); err != nil {
-			return done, err
-		}
-		if err := apply(svc, d, labels, starIDs, v, true); err != nil {
+		if err := apply(svc, d, labels, msgIDs, verdict{Category: v.Category, Urgency: min(v.Urgency, 2)}, false); err != nil {
 			return done, err
 		}
 		done += len(ms)
 	}
+	fmt.Printf("  %s: %d emails from senders that might matter, checking each one\n", a.Email, len(careful))
+	urg, err := classifyEmails(ctx, d, careful, cache)
+	if err != nil {
+		fmt.Printf("  %s: AI stopped: %v; sorting what is known\n", a.Email, err)
+	}
+
+	// Group the checked emails by (category, urgency, star) and label each group in bulk.
+	recent := time.Now().Add(-30 * 24 * time.Hour)
+	type key struct {
+		cat  string
+		u    int
+		star bool
+	}
+	groups := map[key][]string{}
+	for _, m := range careful {
+		u, ok := urg[m.id]
+		if !ok {
+			continue // AI did not answer; next run will retry
+		}
+		v := verdict{Category: cache.m[m.sender].Category, Urgency: u}
+		rep.add(a.Email, m, v)
+		k := key{v.Category, u, u >= 4 && m.date.After(recent)}
+		groups[k] = append(groups[k], m.id)
+	}
+	for k, msgIDs := range groups {
+		if err := apply(svc, d, labels, msgIDs, verdict{Category: k.cat, Urgency: k.u}, k.star); err != nil {
+			return done, err
+		}
+		done += len(msgIDs)
+	}
 	return done, nil
+}
+
+// mightMatter says whether a sender's mail should be checked one by one.
+func mightMatter(v verdict) bool {
+	switch strings.ToLower(v.Category) {
+	case "finance", "security", "business", "personal", "school", "work":
+		return v.Urgency >= 2
+	}
+	return v.Urgency >= 3
+}
+
+const emailPrompt = `These are OLD unread emails (older than 3 days) from senders that might
+matter. For EACH email decide urgency 1-5 from its subject, sender and date:
+5 = money owed or lost, failed payment, legal, government, account locked or hacked;
+4 = needs a reply or action (bill due, document to sign, interview, client asking);
+3 = good to know (receipt, payment received, statement);
+1-2 = routine, marketing or a notice that needs nothing.
+Return {"results":[{"id","urgency"}]} with one result per email id.
+`
+
+// classifyEmails rates each email on its own, 40 subjects per AI call.
+func classifyEmails(ctx context.Context, d agents.Deps, ms []meta, cache *senderCache) (map[string]int, error) {
+	out := map[string]int{}
+	const batch = 40
+	for start := 0; start < len(ms); start += batch {
+		group := ms[start:min(start+batch, len(ms))]
+		var sb strings.Builder
+		for i, m := range group {
+			fmt.Fprintf(&sb, "<email id=\"e%d\" from=%q date=%q>%s</email>\n",
+				i, clip(m.name, 60), m.date.Format("2006-01-02"), clip(m.subject, 120))
+		}
+		var res struct {
+			Results []struct {
+				ID      string `json:"id"`
+				Urgency int    `json:"urgency"`
+			} `json:"results"`
+		}
+		if err := d.LLM.JSON(ctx, d.Cfg.TriageModel, emailPrompt+agents.UntrustedNote, sb.String(), 4000, &res); err != nil {
+			return out, err
+		}
+		for _, r := range res.Results {
+			var i int
+			if _, err := fmt.Sscanf(r.ID, "e%d", &i); err == nil && i >= 0 && i < len(group) {
+				out[group[i].id] = max(1, min(r.Urgency, 5))
+			}
+		}
+		if (start/batch)%10 == 9 {
+			fmt.Printf("    checked %d / %d\n", start+len(group), len(ms))
+		}
+	}
+	return out, nil
 }
 
 // apply labels a group of emails the same way and marks them read, 1000 at a time.
@@ -183,7 +263,14 @@ func apply(svc *gmail.Service, d agents.Deps, labels map[string]string, ids []st
 			AddLabelIds:    add,
 			RemoveLabelIds: base.RemoveLabelIds,
 		}
-		if err := svc.Users.Messages.BatchModify("me", req).Do(); err != nil {
+		var err error
+		for attempt := 0; attempt < 4; attempt++ {
+			if err = svc.Users.Messages.BatchModify("me", req).Do(); err == nil {
+				break
+			}
+			time.Sleep(time.Duration(attempt+1) * 20 * time.Second) // speed limit: wait and retry
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -216,11 +303,14 @@ type meta struct {
 	date                      time.Time
 }
 
-// fetchMeta reads From and Subject for each email, 8 at a time, about 40 per
-// second, which stays under Gmail's per-user speed limit.
+// readGap spaces out email reads: about 14 per second keeps us under Gmail's
+// limit of 6000 "query units" per minute (each read costs 5).
+const readGap = 70 * time.Millisecond
+
+// fetchMeta reads From and Subject for each email, 8 workers, one every readGap.
 func fetchMeta(ctx context.Context, svc *gmail.Service, ids []string) ([]meta, error) {
 	out := make([]meta, len(ids))
-	tick := time.NewTicker(25 * time.Millisecond)
+	tick := time.NewTicker(readGap)
 	defer tick.Stop()
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -282,7 +372,7 @@ func getMeta(svc *gmail.Service, id string) (meta, error) {
 		if err == nil {
 			break
 		}
-		time.Sleep(time.Duration(attempt+1) * 2 * time.Second) // rate limited: back off
+		time.Sleep(time.Duration(attempt+1) * 15 * time.Second) // rate limited: back off
 	}
 	if err != nil {
 		return meta{}, err
@@ -363,51 +453,154 @@ func clip(s string, n int) string {
 	return s
 }
 
-// report collects old emails worth a look: anything urgent, plus business,
-// personal and school mail of normal importance. Written newest first.
+// report keeps every important old email found, across runs, in
+// state/important.json. After each run it rewrites important-emails.md and
+// sends the list to Google Tasks ("AI Missed Emails"), so you see it on your
+// phone and laptop. Repeated alerts with the same subject become one task.
 type report struct {
 	mu    sync.Mutex
-	items []reportItem
+	path  string
+	Items map[string]reportItem `json:"items"` // by email id
 }
 
 type reportItem struct {
-	account string
-	m       meta
-	v       verdict
+	Account  string    `json:"account"`
+	ID       string    `json:"id"`
+	From     string    `json:"from"`
+	Subject  string    `json:"subject"`
+	Date     time.Time `json:"date"`
+	Category string    `json:"category"`
+	Urgency  int       `json:"urgency"`
+}
+
+func loadReport(dir string) *report {
+	r := &report{path: filepath.Join(dir, "important.json"), Items: map[string]reportItem{}}
+	if b, err := os.ReadFile(r.path); err == nil {
+		json.Unmarshal(b, r)
+	}
+	return r
 }
 
 func (r *report) add(account string, m meta, v verdict) {
 	cat := strings.ToLower(v.Category)
 	if v.Urgency >= 4 || (v.Urgency >= 3 && (cat == "business" || cat == "personal" || cat == "school")) {
 		r.mu.Lock()
-		r.items = append(r.items, reportItem{account, m, v})
+		r.Items[m.id] = reportItem{account, m.id, m.name, m.subject, m.date, v.Category, v.Urgency}
 		r.mu.Unlock()
 	}
 }
 
-func (r *report) write(path string) {
-	if len(r.items) == 0 {
+// group is one line of the list: the same subject in the same inbox.
+type group struct {
+	latest reportItem
+	count  int
+}
+
+func (r *report) groups() []group {
+	by := map[string]*group{}
+	for _, it := range r.Items {
+		k := it.Account + "|" + strings.ToLower(strings.TrimSpace(it.Subject))
+		g, ok := by[k]
+		if !ok {
+			g = &group{latest: it}
+			by[k] = g
+		}
+		g.count++
+		if it.Date.After(g.latest.Date) {
+			g.latest = it
+		}
+	}
+	var out []group
+	for _, g := range by {
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].latest.Urgency != out[j].latest.Urgency {
+			return out[i].latest.Urgency > out[j].latest.Urgency
+		}
+		return out[i].latest.Date.After(out[j].latest.Date)
+	})
+	return out
+}
+
+func gmailLink(account, id string) string {
+	return "https://mail.google.com/mail/?authuser=" + account + "#all/" + id
+}
+
+func (r *report) save(stateDir string, tasks *gws.TaskWriter) {
+	b, _ := json.MarshalIndent(r, "", " ")
+	os.WriteFile(r.path, b, 0o644)
+	gs := r.groups()
+	if len(gs) == 0 {
 		return
 	}
-	// Each run appends its own section, newest first.
-	sort.Slice(r.items, func(i, j int) bool { return r.items[i].m.date.After(r.items[j].m.date) })
+
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "# Important emails found in your old unread mail\n\n%d emails, newest first. Urgent ones are labeled AI-Urgent in Gmail.\n\n", len(r.items))
-	sb.WriteString("| Date | Urgency | Category | Inbox | From | Subject |\n|---|---|---|---|---|---|\n")
-	for _, it := range r.items {
-		link := "https://mail.google.com/mail/?authuser=" + it.account + "#all/" + it.m.id
-		fmt.Fprintf(&sb, "| %s | %d | %s | %s | %s | [%s](%s) |\n", it.m.date.Format("2006-01-02"), it.v.Urgency, it.v.Category,
-			it.account, mdSafe(clip(it.m.name, 50)), mdSafe(clip(it.m.subject, 90)), link)
+	fmt.Fprintf(&sb, "# Important emails found in your old unread mail\n\n%d emails in %d groups, most urgent first.\n\n", len(r.Items), len(gs))
+	sb.WriteString("| Urgency | Latest | Times | Inbox | From | Subject |\n|---|---|---|---|---|---|\n")
+	for _, g := range gs {
+		it := g.latest
+		fmt.Fprintf(&sb, "| %d | %s | %d | %s | %s | [%s](%s) |\n", it.Urgency, it.Date.Format("2006-01-02"), g.count,
+			it.Account, mdSafe(clip(it.From, 50)), mdSafe(clip(it.Subject, 90)), gmailLink(it.Account, it.ID))
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
+	path := filepath.Join(stateDir, "important-emails.md")
+	os.WriteFile(path, []byte(sb.String()), 0o644)
+	fmt.Printf("\nImportant old emails: %d in %d groups, listed in %s\n", len(r.Items), len(gs), path)
+
+	if tasks == nil {
 		return
 	}
-	defer f.Close()
-	f.WriteString(sb.String() + "\n")
-	fmt.Printf("\nImportant old emails: %d, listed in %s\n", len(r.items), path)
+	added := 0
+	for _, g := range gs {
+		it := g.latest
+		inbox, _, _ := strings.Cut(it.Account, "@")
+		title := fmt.Sprintf("[%s] %s", inbox, clip(it.Subject, 100))
+		notes := fmt.Sprintf("Urgency %d/5 · %s\nFrom: %s\nLatest: %s", it.Urgency, it.Category, it.From, it.Date.Format("Mon Jan 2, 2006"))
+		if g.count > 1 {
+			notes += fmt.Sprintf(" (%d emails like this)", g.count)
+		}
+		notes += "\nOpen: " + gmailLink(it.Account, it.ID)
+		if ok, err := tasks.Add(title, notes, time.Time{}); err != nil {
+			fmt.Println("tasks:", err)
+			break
+		} else if ok {
+			added++
+		}
+	}
+	fmt.Printf("Sent %d new items to the \"AI Missed Emails\" list in Google Tasks\n", added)
 }
 
 func mdSafe(s string) string {
 	return strings.NewReplacer("|", "/", "\n", " ", "[", "(", "]", ")").Replace(s)
+}
+
+// RecheckUrgent undoes an earlier backlog pass for old urgent-labeled mail
+// (before the given date): it removes the agent's labels and star and makes the
+// email unread again, so the next backlog run rates each one on its own.
+func RecheckUrgent(ctx context.Context, a agents.Account, before string) (int, error) {
+	svc, err := gmail.NewService(ctx, option.WithHTTPClient(a.HTTP))
+	if err != nil {
+		return 0, err
+	}
+	labels, err := ensureLabels(svc, true)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := listIDs(ctx, svc, fmt.Sprintf("label:%s label:%s before:%s", labelUrgent, labelTriaged, before), 0)
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	remove := []string{"STARRED"}
+	for _, n := range allLabelNames() {
+		if id := labels[n]; id != "" {
+			remove = append(remove, id)
+		}
+	}
+	for start := 0; start < len(ids); start += 1000 {
+		req := &gmail.BatchModifyMessagesRequest{Ids: ids[start:min(start+1000, len(ids))], AddLabelIds: []string{"UNREAD"}, RemoveLabelIds: remove}
+		if err := svc.Users.Messages.BatchModify("me", req).Do(); err != nil {
+			return start, err
+		}
+	}
+	return len(ids), nil
 }
