@@ -25,7 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot read SHA-256 repos yet, so clone with plain git
+      - name: Get the code
+        run: git clone --depth 1 "https://github.com/${{ github.repository }}.git" .
 
       - uses: actions/setup-go@v5
         with:
@@ -74,7 +76,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot read SHA-256 repos yet, so clone with plain git
+      - name: Get the code
+        run: git clone --depth 1 "https://github.com/${{ github.repository }}.git" .
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
