@@ -139,6 +139,13 @@ Lesson 16 "Batching: 10 emails per AI call" "internal\agents\email\email.go" '^f
     "Short ids (e0, e1...) keep the AI's answer small so it is not cut off.",
     "fmt.Sscanf(r.ID, ""e%d"", &i) reads the number back out of 'e3'. &i passes i's address so Sscanf can fill it in.")
 
+Lesson 17 "Mark as read, star and categorize" "internal\agents\email\email.go" '^func changes\(' @(
+    "This builds ONE request that does everything to an email at once: fewer calls to Gmail.",
+    "add := func(name string) { ... } is a closure: a mini function that can see 'req' and 'labels' around it.",
+    "Removing the built-in UNREAD label is how Gmail marks a message as read.",
+    "switch { case ... } with no value checks each case top to bottom, like if / else if.",
+    "email_test.go tests this function without touching your real Gmail. Run: go test ./internal/agents/email")
+
 Clear-Host
 Write-Host "Done! Try it yourself:" -ForegroundColor Green
 Write-Host "  go vet ./...        # find common mistakes"

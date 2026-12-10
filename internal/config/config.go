@@ -29,6 +29,7 @@ type Config struct {
 	StateDir        string
 	TaskListName    string
 	ApprovalList    string // Google Tasks list you tick on your phone to approve
+	MarkRead        bool   // mark triaged mail as read (urgent mail is starred)
 }
 
 // Load reads .env (if present) and then the environment. Real env vars win.
@@ -64,6 +65,7 @@ func Load() Config {
 		StateDir:           get("STATE_DIR", "state"),
 		TaskListName:       get("TASK_LIST_NAME", "AI Agents"),
 		ApprovalList:       get("APPROVAL_LIST_NAME", "AI Approvals"),
+		MarkRead:           getBool("MARK_READ", true),
 	}
 }
 

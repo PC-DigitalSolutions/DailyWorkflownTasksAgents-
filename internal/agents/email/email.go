@@ -19,16 +19,10 @@ import (
 	"dailyagents/internal/gws"
 )
 
-const (
-	labelTriaged = "AI-Triaged"
-	labelUrgent  = "AI-Urgent" // urgency 4-5
-	labelLater   = "AI-Later"  // urgency 1-2
-)
-
 type triage struct {
 	ID         string `json:"id"`
 	Urgency    int    `json:"urgency"`  // 1 (ignore) .. 5 (today, critical)
-	Category   string `json:"category"` // client, school, job, billing, personal, promo, newsletter, other
+	Category   string `json:"category"` // one of categories (labels.go)
 	Summary    string `json:"summary"`
 	NeedsReply bool   `json:"needs_reply"`
 	Tasks      []struct {
@@ -86,15 +80,9 @@ func Run(ctx context.Context, d agents.Deps) error {
 		}
 		fmt.Printf("email: [%d] %-10s %-28s %s — %s\n", r.Urgency, r.Category, m.Acct.email, m.Subject, r.Summary)
 
-		add := []string{m.Acct.labels[labelTriaged]}
-		if r.Urgency >= 4 {
-			add = append(add, m.Acct.labels[labelUrgent])
-		} else if r.Urgency <= 2 {
-			add = append(add, m.Acct.labels[labelLater])
-		}
 		if !d.Cfg.DryRun {
-			// Labels only: reversible, does not mark read, archive or delete.
-			if _, err := m.Acct.svc.Users.Messages.Modify("me", m.ID, &gmail.ModifyMessageRequest{AddLabelIds: add}).Do(); err != nil {
+			// All reversible: labels, a star, and marking as read. Never archives or deletes.
+			if _, err := m.Acct.svc.Users.Messages.Modify("me", m.ID, changes(m.Acct.labels, r, d.Cfg.MarkRead)).Do(); err != nil {
 				return fmt.Errorf("gmail label (%s): %w", m.Acct.email, err)
 			}
 		}
@@ -115,13 +103,39 @@ func Run(ctx context.Context, d agents.Deps) error {
 	return nil
 }
 
-const triagePrompt = `You triage email for a busy recent graduate who is starting a business
+// changes says what to do to one email in Gmail: add the triaged marker, a
+// category label and an urgency label, star urgent mail, and mark it read.
+func changes(labels map[string]string, r triage, markRead bool) *gmail.ModifyMessageRequest {
+	req := &gmail.ModifyMessageRequest{}
+	add := func(name string) {
+		if id := labels[name]; id != "" {
+			req.AddLabelIds = append(req.AddLabelIds, id)
+		}
+	}
+	add(labelTriaged)
+	add(categoryLabel(r.Category))
+	switch {
+	case r.Urgency >= 4:
+		add(labelUrgent)
+		req.AddLabelIds = append(req.AddLabelIds, "STARRED") // urgent mail stays easy to spot after it is read
+	case r.Urgency <= 2:
+		add(labelLater)
+	}
+	if markRead {
+		req.RemoveLabelIds = []string{"UNREAD"}
+	}
+	return req
+}
+
+var triagePrompt = `You triage email for a busy recent graduate who is starting a business
 and has several Gmail accounts (personal and business).
 Urgency: 5 = must act today (client, money, deadline, boss, school), 4 = this week,
 3 = normal, 2 = low, 1 = promo/newsletter/noise.
 Google security alerts that only say "Daily Agents" was granted access or
 accessed the account are expected (this assistant): urgency 1.
 summary: at most 12 words.
+category: exactly one of ` + strings.Join(categories, ", ") + `.
+Business = PC Digital Solutions clients and company mail; Work = jobs, gigs, employers.
 human_tasks: only concrete actions the person must do themselves, phrased as a
 short imperative ("Send invoice to Acme"), with a due date if the email gives one.
 Usually empty.
@@ -174,7 +188,7 @@ func collect(ctx context.Context, d agents.Deps, a agents.Account) ([]mail, erro
 	if len(list.Messages) == 0 {
 		return nil, nil
 	}
-	labels, err := ensureLabels(svc, d.Cfg.DryRun, labelTriaged, labelUrgent, labelLater)
+	labels, err := ensureLabels(svc, d.Cfg.DryRun, allLabelNames()...)
 	if err != nil {
 		return nil, err
 	}
@@ -201,27 +215,4 @@ func collect(ctx context.Context, d agents.Deps, a agents.Account) ([]mail, erro
 		mails = append(mails, ml)
 	}
 	return mails, nil
-}
-
-func ensureLabels(svc *gmail.Service, dryRun bool, names ...string) (map[string]string, error) {
-	res, err := svc.Users.Labels.List("me").Do()
-	if err != nil {
-		return nil, fmt.Errorf("gmail labels: %w", err)
-	}
-	ids := map[string]string{}
-	for _, l := range res.Labels {
-		ids[l.Name] = l.Id
-	}
-	for _, n := range names {
-		if _, ok := ids[n]; ok || dryRun {
-			continue
-		}
-		l, err := svc.Users.Labels.Create("me", &gmail.Label{Name: n,
-			LabelListVisibility: "labelShow", MessageListVisibility: "show"}).Do()
-		if err != nil {
-			return nil, fmt.Errorf("create label %s: %w", n, err)
-		}
-		ids[n] = l.Id
-	}
-	return ids, nil
 }

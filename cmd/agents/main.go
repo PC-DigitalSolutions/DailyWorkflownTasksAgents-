@@ -56,6 +56,8 @@ func main() {
 		err = cmdRun(ctx, cfg, os.Args[2:])
 	case "auth":
 		err = cmdAuth(ctx, cfg)
+	case "retriage":
+		err = cmdRetriage(ctx, cfg)
 	case "approvals":
 		err = cmdApprovals(cfg)
 	case "approve", "reject":
@@ -75,7 +77,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Println("usage: agents run [-agent all|email|calendar|social] [-force] | auth | approvals | approve <id> | reject <id>")
+	fmt.Println("usage: agents run [-agent all|email|calendar|social] [-force] | retriage | auth | approvals | approve <id> | reject <id>")
 }
 
 func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
@@ -163,6 +165,24 @@ func cmdRun(ctx context.Context, cfg config.Config, args []string) error {
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("agents failed: %v", failed)
+	}
+	return nil
+}
+
+// cmdRetriage clears the agent's labels from the last 3 days of mail so the
+// next run sorts it again with the newest rules.
+func cmdRetriage(ctx context.Context, cfg config.Config) error {
+	if err := cfg.RequireGoogle(); err != nil {
+		return err
+	}
+	oc := gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret)
+	for _, a := range cfg.Accounts {
+		n, err := email.ResetAccount(ctx, agents.Account{Email: a.Email, HTTP: gws.HTTPClient(ctx, oc, a.RefreshToken)}, 3)
+		if err != nil {
+			fmt.Printf("%s: %v\n", a.Email, err)
+			continue
+		}
+		fmt.Printf("%s: %d emails will be sorted again on the next run\n", a.Email, n)
 	}
 	return nil
 }
