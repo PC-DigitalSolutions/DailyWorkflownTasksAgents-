@@ -49,6 +49,8 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_ACCOUNTS: ${{ secrets.GOOGLE_ACCOUNTS }}
           PRIMARY_ACCOUNT: ${{ vars.PRIMARY_ACCOUNT }}
+          VERBOSE: "false" # this repo is public: never print email subjects in logs
+          MAX_EMAILS_PER_RUN: "60"
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           TIME_ZONE: ${{ vars.TIME_ZONE || 'America/New_York' }}
           TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}

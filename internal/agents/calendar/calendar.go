@@ -71,7 +71,10 @@ Return {"agenda": "...", "tasks":[{"key","kind","title","due"}]}.
 		return err
 	}
 
-	fmt.Println("calendar agenda:\n" + p.Agenda)
+	if d.Cfg.Verbose {
+		fmt.Println("calendar agenda:\n" + p.Agenda)
+	}
+	fmt.Printf("calendar: %d events read, %d tasks suggested\n", count, len(p.Tasks))
 	for _, t := range p.Tasks {
 		if t.Key != "" && d.State.Seen("cal:"+t.Key) {
 			continue

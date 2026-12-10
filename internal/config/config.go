@@ -30,6 +30,7 @@ type Config struct {
 	TaskListName    string
 	ApprovalList    string // Google Tasks list you tick on your phone to approve
 	MarkRead        bool   // mark triaged mail as read (urgent mail is starred)
+	Verbose         bool   // print email subjects and agenda (turn off where logs are public)
 }
 
 // Load reads .env (if present) and then the environment. Real env vars win.
@@ -66,6 +67,7 @@ func Load() Config {
 		TaskListName:       get("TASK_LIST_NAME", "AI Agents"),
 		ApprovalList:       get("APPROVAL_LIST_NAME", "AI Approvals"),
 		MarkRead:           getBool("MARK_READ", true),
+		Verbose:            getBool("VERBOSE", true),
 	}
 }
 

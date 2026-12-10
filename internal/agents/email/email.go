@@ -73,12 +73,15 @@ func Run(ctx context.Context, d agents.Deps) error {
 		byKey[m.Key] = m
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Urgency > results[j].Urgency })
+	fmt.Printf("email: sorting %d new emails\n", len(results))
 	for _, r := range results {
 		m, ok := byKey[r.ID]
 		if !ok {
 			continue // ignore ids the model invented
 		}
-		fmt.Printf("email: [%d] %-10s %-28s %s — %s\n", r.Urgency, r.Category, m.Acct.email, m.Subject, r.Summary)
+		if d.Cfg.Verbose { // off on GitHub, where logs of a public repo are public
+			fmt.Printf("email: [%d] %-10s %-28s %s — %s\n", r.Urgency, r.Category, m.Acct.email, m.Subject, r.Summary)
+		}
 
 		if !d.Cfg.DryRun {
 			// All reversible: labels, a star, and marking as read. Never archives or deletes.
