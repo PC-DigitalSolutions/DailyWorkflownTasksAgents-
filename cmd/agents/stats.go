@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"time"
 
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/option"
@@ -11,6 +13,7 @@ import (
 	"dailyagents/internal/agents/email"
 	"dailyagents/internal/config"
 	"dailyagents/internal/gws"
+	"dailyagents/internal/llm"
 )
 
 // cmdStats prints how many emails are unread in each inbox, and how many of
@@ -74,4 +77,28 @@ func cmdMarkOldRead(ctx context.Context, cfg config.Config, undo bool) error {
 		fmt.Printf("%s: %d emails %s\n", a.Email, n, verb)
 	}
 	return nil
+}
+
+// cmdBacklog sorts old unread mail in every account. Safe to stop and rerun.
+func cmdBacklog(ctx context.Context, cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("backlog", flag.ExitOnError)
+	max := fs.Int("max", 0, "most emails per account this run (0 = all)")
+	fs.Parse(args)
+	if err := cfg.RequireGoogle(); err != nil {
+		return err
+	}
+	loc, err := time.LoadLocation(cfg.TimeZone)
+	if err != nil {
+		return err
+	}
+	oc := gws.OAuthConfig(cfg.GoogleClientID, cfg.GoogleClientSecret)
+	var accts []agents.Account
+	for _, a := range cfg.Accounts {
+		accts = append(accts, agents.Account{Email: a.Email, HTTP: gws.HTTPClient(ctx, oc, a.RefreshToken)})
+	}
+	// A big one-time job gets its own, larger token budget (still free tier).
+	d := agents.Deps{Cfg: cfg, LLM: llm.New(llm.Provider(cfg.Provider), cfg.LLMKey(), 3_000_000), Accounts: accts, Loc: loc}
+	err = email.RunBacklog(ctx, d, *max)
+	fmt.Printf("%s tokens used: %d\n", cfg.Provider, d.LLM.Used())
+	return err
 }
